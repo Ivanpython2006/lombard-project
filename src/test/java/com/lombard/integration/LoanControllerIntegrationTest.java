@@ -1,13 +1,16 @@
 package com.lombard.integration;
 
 import com.lombard.config.DataInitializer;
-import com.lombard.model.*;
-import com.lombard.repository.*;
+import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import java.time.LocalDate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.test.context.support.WithMockUser;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -18,6 +21,47 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class LoanControllerIntegrationTest extends IntegrationTestBase {
 
+    @Autowired
+    private EntityManager entityManager;
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void staffCanEditPendingLoanTerms() throws Exception {
+        LocalDate due = LocalDate.now().plusMonths(3);
+        mvc.perform(get("/loans/{id}/edit", loan.getId()))
+                .andExpect(status().isOk());
+        mvc.perform(post("/loans/{id}/edit", loan.getId()).with(csrf())
+                        .param("amount", "1500").param("rate", "12").param("dueDate", due.toString()))
+                .andExpect(redirectedUrl("/loans/" + loan.getId()))
+                .andExpect(flash().attributeExists("success"));
+
+        entityManager.flush();
+        entityManager.clear();
+
+        var updated = loanRepository.findById(loan.getId()).orElseThrow();
+        assertThat(updated.getAmount()).isEqualByComparingTo("1500");
+        assertThat(updated.getRate()).isEqualByComparingTo("12");
+        assertThat(updated.getDueDate()).isEqualTo(due);
+        assertThat(loanHistoryRepository.findByLoanIdOrderByChangedAtDesc(loan.getId())).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"amount, 0", "amount, 5001", "rate, 101", "dueDate, invalid", "dueDate, 2000-01-01", "status, Выдан"})
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void invalidEditLeavesPendingLoanUnchanged(String field, String value) throws Exception {
+        mvc.perform(post("/loans/{id}/edit", loan.getId()).with(csrf()).param(field, value))
+                .andExpect(redirectedUrl("/loans/" + loan.getId() + "/edit"))
+                .andExpect(flash().attributeExists("error"));
+
+        entityManager.flush();
+        entityManager.clear();
+
+        var stored = loanRepository.findById(loan.getId()).orElseThrow();
+        assertThat(stored.getAmount()).isEqualByComparingTo("1000");
+        assertThat(stored.getStatus()).isEqualTo("В ожидании");
+        assertThat(loanHistoryRepository.findByLoanIdOrderByChangedAtDesc(loan.getId())).isEmpty();
+    }
+
     @BeforeEach
     void setUp() {
         createDefaultData();
@@ -25,10 +69,14 @@ class LoanControllerIntegrationTest extends IntegrationTestBase {
 
     @Test
     @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void loanPages_asAdmin_open() throws Exception {
+    void loanPages_asAdmin_openExpectedViews() throws Exception {
         mvc.perform(get("/loans")).andExpect(status().isOk());
-        mvc.perform(get("/loans/" + loan.getId())).andExpect(status().isOk());
-        mvc.perform(get("/loans/" + loan.getId() + "/approve")).andExpect(status().isOk());
+        mvc.perform(get("/loans/" + loan.getId()))
+                .andExpect(status().isOk())
+                .andExpect(view().name("loan_details"));
+        mvc.perform(get("/loans/" + loan.getId() + "/approve"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("loan_approve"));
     }
 
     // текст вместо номера займа в адресе - это страница 404, а не ошибка сервера 500
@@ -42,49 +90,26 @@ class LoanControllerIntegrationTest extends IntegrationTestBase {
 
     @Test
     @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void approve_validForm_redirects() throws Exception {
-        mvc.perform(post("/loans/" + loan.getId() + "/approve").with(csrf())
-                        .param("rate", "10")
-                        .param("estimatedPrice", "5000")
-                        .param("approvedAmount", "1000"))
-                .andExpect(status().is3xxRedirection());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void changeStatus_redirects() throws Exception {
-        mvc.perform(post("/loans/" + loan.getId() + "/status").with(csrf())
-                        .param("status", "Отклонен"))
-                .andExpect(status().is3xxRedirection());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void extend_issuedLoan_redirects() throws Exception {
-        loan.setStatus("Выдан");
-        loanRepository.save(loan);
-
-        mvc.perform(post("/loans/" + loan.getId() + "/extend").with(csrf())
-                        .param("months", "3"))
-                .andExpect(status().is3xxRedirection());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
     void export_returnsCsv() throws Exception {
         mvc.perform(get("/loans/export")).andExpect(status().isOk());
     }
 
     @Test
     @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void approveThenChangeStatus_redirect() throws Exception {
+    void approveThenReject_persistsBothTransitions() throws Exception {
         mvc.perform(post("/loans/" + loan.getId() + "/approve").with(csrf())
                 .param("rate", "10")
                 .param("estimatedPrice", "5000")
-                .param("approvedAmount", "1000")).andExpect(status().is3xxRedirection());
+                .param("approvedAmount", "1000"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attributeExists("success"));
+        assertEquals("Ожидает подтверждения", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
 
         mvc.perform(post("/loans/" + loan.getId() + "/status").with(csrf())
-                .param("status", "Отклонен")).andExpect(status().is3xxRedirection());
+                .param("status", "Отклонен"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attributeExists("success"));
+        assertEquals("Отклонен", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
     }
 
     @Test
@@ -92,14 +117,6 @@ class LoanControllerIntegrationTest extends IntegrationTestBase {
     void loansList_asClient_forbidden() throws Exception {
         mvc.perform(get("/loans"))
                 .andExpect(status().isForbidden());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void approveForm_opens() throws Exception {
-        mvc.perform(get("/loans/" + loan.getId() + "/approve"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("loan_approve"));
     }
 
     // после одобрения заем ждет согласия клиента
@@ -160,26 +177,19 @@ class LoanControllerIntegrationTest extends IntegrationTestBase {
                 loanRepository.findById(loan.getId()).orElseThrow().getDueDate());
     }
 
-    // менеджер отзывает свое предложение до подтверждения клиентом
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void withdrawOffer_redirects() throws Exception {
-        loan.setStatus("Ожидает подтверждения");
-        loanRepository.save(loan);
-        mvc.perform(post("/loans/" + loan.getId() + "/withdraw").with(csrf()))
-                .andExpect(status().is3xxRedirection())
-                .andExpect(flash().attributeExists("success"));
-    }
-
     // кнопка «Отозвать предложение» ведет на отдельный обработчик отзыва, а не на смену статуса
     @Test
     @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void loanDetails_awaitingConfirmation_withdrawButtonPostsToWithdraw() throws Exception {
+    void pendingOffer_showsWithdrawButtonAndCanBeWithdrawn() throws Exception {
         loan.setStatus("Ожидает подтверждения");
         loanRepository.save(loan);
         mvc.perform(get("/loans/" + loan.getId()))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("/loans/" + loan.getId() + "/withdraw")));
+        mvc.perform(post("/loans/" + loan.getId() + "/withdraw").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attributeExists("success"));
+        assertEquals("Отклонен", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
     }
 
     // старый заем в статусе «Одобрен» при запуске переводится в «Ожидает подтверждения»
@@ -198,14 +208,6 @@ class LoanControllerIntegrationTest extends IntegrationTestBase {
                 .andExpect(status().is3xxRedirection())
                 .andExpect(flash().attributeExists("success"));
         assertEquals("Отклонен", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void loanDetails_opens() throws Exception {
-        mvc.perform(get("/loans/" + loan.getId()))
-                .andExpect(status().isOk())
-                .andExpect(view().name("loan_details"));
     }
 
     @Test

@@ -1,16 +1,18 @@
 package com.lombard.integration;
 
 import com.lombard.model.*;
-import com.lombard.repository.*;
+import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.test.context.support.WithMockUser;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -18,6 +20,45 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 // Интеграционные тесты магазина
 
 class ShopControllerIntegrationTest extends IntegrationTestBase {
+
+    @Autowired
+    private EntityManager entityManager;
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void staffCanEditPublishAndRemoveAnItem() throws Exception {
+        createDefaultData();
+        loan.setStatus("На складе");
+
+        mvc.perform(post("/shop/{id}/save", loan.getId()).with(csrf())
+                        .param("itemName", " Камера ")
+                        .param("itemDescription", " С объективом ")
+                        .param("price", "6200"))
+                .andExpect(redirectedUrl("/shop/manage"))
+                .andExpect(flash().attributeExists("success"));
+
+        mvc.perform(post("/shop/{id}/publish", loan.getId()).with(csrf())
+                        .param("itemName", "Камера с чехлом")
+                        .param("itemDescription", "Комплект")
+                        .param("price", "6500"))
+                .andExpect(redirectedUrl("/shop/manage"))
+                .andExpect(flash().attributeExists("success"));
+
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(loanRepository.findById(loan.getId()).orElseThrow().getStatus()).isEqualTo("На продаже");
+        Collateral updated = collateralRepository.findById(collateral.getId()).orElseThrow();
+        assertThat(updated.getName()).isEqualTo("Камера с чехлом");
+        assertThat(updated.getDescription()).isEqualTo("Комплект");
+        assertThat(updated.getEstimatedPrice()).isEqualByComparingTo("6500");
+        mvc.perform(get("/shop/export")).andExpect(content().string(org.hamcrest.Matchers.containsString("Камера с чехлом")));
+
+        mvc.perform(post("/shop/{id}/remove", loan.getId()).with(csrf()))
+                .andExpect(redirectedUrl("/shop/manage"))
+                .andExpect(flash().attributeExists("success"));
+        assertThat(loanRepository.findById(loan.getId()).orElseThrow().getStatus()).isEqualTo("На складе");
+    }
 
     @Nested
     @DisplayName("стандартный набор данных")

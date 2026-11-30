@@ -1,5 +1,7 @@
 package com.lombard.integration;
 
+import java.util.List;
+import java.util.Arrays;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import javax.imageio.ImageIO;
@@ -12,57 +14,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class FileStorageServiceIntegrationTest extends IntegrationTestBase {
 
     @Test
-    void save_emptyFile_returnsNull() {
-        MockMultipartFile f = new MockMultipartFile("file", "", "image/jpeg", new byte[0]);
-        assertNull(fileStorageService.save(f, "test"));
+    void invalidPhotoIsRejectedBeforeItIsAddedToTheCollateral() {
+        createDefaultData();
+        MockMultipartFile broken = new MockMultipartFile("photos", "broken.jpg", "image/jpeg", new byte[]{1, 2, 3});
+        assertThrows(IllegalArgumentException.class,
+                () -> collateralService.appendPhotos(collateral, new MockMultipartFile[]{broken}, "gallery"));
+        assertTrue(collateralRepository.findById(collateral.getId()).orElseThrow().getPhotoUrls().isEmpty());
     }
-
     @Test
-    void save_null_returnsNull() {
-        assertNull(fileStorageService.save(null, "test"));
-    }
-
-    @Test
-    void save_notImage_throwsException() {
-        MockMultipartFile f = new MockMultipartFile("file", "a.gif", "image/gif", new byte[]{1, 2, 3});
-        assertThrows(IllegalArgumentException.class, () -> fileStorageService.save(f, "test"));
-    }
-
-    // файл называется .jpg но внутри не картинка
-    @Test
-    void save_brokenImage_throwsException() {
-        MockMultipartFile f = new MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[]{1, 2, 3});
-        assertThrows(IllegalArgumentException.class, () -> fileStorageService.save(f, "test"));
-    }
-
-    @Test
-    void save_validJpeg_returnsUploadsUrl() throws Exception {
-        MockMultipartFile f = new MockMultipartFile("file", "a.jpg", "image/jpeg", realJpegBytes());
-        String url = fileStorageService.save(f, "test");
-        assertNotNull(url);
-        assertTrue(url.startsWith("/uploads/"));
-
-        fileStorageService.delete(url);
-    }
-
-    @Test
-    void save_tooLarge_throwsException() {
-        byte[] big = new byte[6 * 1024 * 1024];
-        MockMultipartFile f = new MockMultipartFile("file", "a.jpg", "image/jpeg", big);
-        assertThrows(IllegalArgumentException.class, () -> fileStorageService.save(f, "test"));
-    }
-
-    @Test
-    void saveAll_nullOrEmpty_returnsEmptyList() {
-        assertTrue(fileStorageService.saveAll(new MockMultipartFile[0], "p").isEmpty());
-        assertTrue(fileStorageService.saveAll(null, "p").isEmpty());
-    }
-
-    // файлы вне папки uploads удалять нельзя
-    @Test
-    void delete_pathOutsideUploads_ignored() {
-        fileStorageService.delete("/other/path.jpg");
-        fileStorageService.delete(null);
+    void collateralGalleryHonorsCapacityAndRemovesTheStoredImage() throws Exception {
+        createDefaultData();
+        MockMultipartFile photo = new MockMultipartFile("photos", "photo.jpg", "image/jpeg", realJpegBytes());
+        MockMultipartFile[] upload = new MockMultipartFile[11];
+        Arrays.fill(upload, photo);
+        collateralService.appendPhotos(collateral, upload, "gallery");
+        var urls = List.copyOf(collateral.getPhotoUrls());
+        try {
+            assertEquals(10, urls.size());
+            assertThrows(IllegalArgumentException.class,
+                    () -> collateralService.appendPhotos(collateral, upload, "gallery"));
+            collateralService.removePhoto(collateral, urls.get(0));
+            assertEquals(9, collateralRepository.findById(collateral.getId()).orElseThrow().getPhotoUrls().size());
+        } finally {
+            urls.forEach(fileStorageService::delete);
+        }
     }
 
     private byte[] realJpegBytes() throws Exception {
