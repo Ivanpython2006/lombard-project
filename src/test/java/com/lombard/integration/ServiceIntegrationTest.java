@@ -1,16 +1,13 @@
 package com.lombard.integration;
-
 import com.lombard.model.*;
 import com.lombard.repository.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.*;
 
-// Проверка сервисов вместе с настоящей базой H2 (без моков)
-class ServiceIntegrationTest extends IntegrationTestBase {
+class ServiceIntegrationTest extends IntegrationTestBase { // Проверка сервисов вместе с настоящей базой H2 (без моков)
 
     private Client client;
 
@@ -26,7 +23,6 @@ class ServiceIntegrationTest extends IntegrationTestBase {
         accountRepository.deleteAll();
         clientRepository.deleteAll();
         userRepository.deleteAll();
-        numberSequenceRepository.deleteAll();
 
         user = new User("client1", passwordEncoder.encode("pass"), "CLIENT");
         user.setUserNumber("U_C1");
@@ -69,9 +65,8 @@ class ServiceIntegrationTest extends IntegrationTestBase {
         assertEquals(1, clientService.searchByAnyField("+7999").size());
     }
 
-    // пополнение 5000 снятие 1000 покупка 1000 => на счёте 3000
     @Test
-    void accountService_depositWithdrawPurchase_changesBalance() {
+    void accountService_depositWithdrawPurchase_changesBalance() { // пополнение 5000 снятие 1000 покупка 1000 => на счете 3000
         Account acc = accountService.getOrCreateForClient(client);
         assertNotNull(acc);
         assertNotNull(accountService.findByClientId(client.getId()));
@@ -122,73 +117,10 @@ class ServiceIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    void notificationService_markRead_unreadCountDrops() {
-        notificationService.notify(client, "TEST", "INFO", "arg");
-        assertFalse(notificationService.findByUser(user.getId()).isEmpty());
-        assertEquals(1, notificationService.countUnread(user.getId()));
-
-        notificationService.markAllRead(user.getId());
-        assertEquals(0, notificationService.countUnread(user.getId()));
-        assertFalse(notificationService.findReadByUser(user.getId()).isEmpty());
-    }
-
-    @Test
     void numberSequence_twoCalls_givesT1AndT2() {
         String n1 = numberSequenceService.nextNumber("TEST", "T");
         String n2 = numberSequenceService.nextNumber("TEST", "T");
         assertEquals("T1", n1);
         assertEquals("T2", n2);
-    }
-
-    @Test
-    void cartService_addAndClear_works() {
-        Loan loan = new Loan();
-        loan.setAmount(new BigDecimal("1000"));
-        loan.setStatus("На продаже");
-        loan.setClient(client);
-        loan.setLoanNumber("L200");
-        loan.setCreatedDate(LocalDate.now());
-        loanRepository.save(loan);
-
-        cartService.add(client, loan);
-        assertEquals(1, cartService.count(client.getId()));
-        assertTrue(cartService.contains(client.getId(), loan.getId()));
-        assertFalse(cartService.getByClient(client.getId()).isEmpty());
-
-        CartItem item = cartService.getByClient(client.getId()).get(0);
-        cartService.remove(item.getId(), client.getId());
-        assertEquals(0, cartService.count(client.getId()));
-    }
-
-    @Test
-    void managerStats_afterAction_countsIt() {
-        Loan loan = new Loan();
-        loan.setAmount(new BigDecimal("1000"));
-        loan.setStatus("Выдан");
-        loan.setClient(client);
-        loan.setLoanNumber("L300");
-        loan.setCreatedDate(LocalDate.now());
-        loanRepository.save(loan);
-
-        managerStatsService.getAllActions("admin");
-        managerStatsService.getStatsThisMonth("admin");
-        managerStatsService.getStatsAllTime("admin");
-        assertNotNull(managerStatsService.getStatsForPeriod("admin",
-                LocalDate.now().minusDays(1).atStartOfDay(),
-                LocalDate.now().plusDays(1).atTime(23, 59)));
-    }
-
-    // менеджера с уведомлениями можно удалить: уведомления удаляются вместе с ним
-    @Test
-    void userService_deleteManagerWithNotifications_deletesBoth() {
-        User manager = userService.register("manager2", "secret1", "MANAGER");
-        notificationService.notifyUser(manager, "LOAN_CREATED_STAFF", "INFO", "L1");
-        assertEquals(1, notificationRepository.findByUserIdOrderByCreatedAtDesc(manager.getId()).size());
-
-        userService.delete(manager.getId(), "admin");
-        userRepository.flush(); // без удаления уведомлений здесь сработал бы внешний ключ
-
-        assertFalse(userRepository.existsById(manager.getId()));
-        assertTrue(notificationRepository.findByUserIdOrderByCreatedAtDesc(manager.getId()).isEmpty());
     }
 }

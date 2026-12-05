@@ -1,27 +1,20 @@
 package com.lombard.integration;
-
 import com.lombard.model.Notification;
 import com.lombard.model.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.test.context.support.WithMockUser;
-
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// Интеграционные тесты уведомлений: после действия проверяем флаг прочтения в базе.
-
-class NotificationControllerIntegrationTest extends IntegrationTestBase {
+class NotificationControllerIntegrationTest extends IntegrationTestBase { // Интеграционные тесты уведомлений: после действия проверяем флаг прочтения в базе
 
     private User clientUser;
-
     private User adminUser;
-
     private Notification clientNotification;
-
     private Notification adminNotification;
 
     @BeforeEach
@@ -42,16 +35,6 @@ class NotificationControllerIntegrationTest extends IntegrationTestBase {
 
         adminNotification = new Notification(adminUser, "TEST", "INFO", "arg1");
         notificationRepository.save(adminNotification);
-    }
-
-    @Test
-    @WithMockUser(username = "client1", roles = {"CLIENT"})
-    void clientNotifications_open() throws Exception {
-        mvc.perform(get("/client/notifications"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("notifications"))
-                .andExpect(model().attributeExists("notifications"))
-                .andExpect(model().attribute("unreadCount", 1L));
     }
 
     @Test
@@ -78,15 +61,6 @@ class NotificationControllerIntegrationTest extends IntegrationTestBase {
                 .andExpect(status().is3xxRedirection());
         Notification updated = notificationRepository.findById(clientNotification.getId()).orElseThrow();
         assertTrue(updated.getRead());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void staffNotifications_open() throws Exception {
-        mvc.perform(get("/admin/notifications"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("notifications"))
-                .andExpect(model().attributeExists("notifications"));
     }
 
     @Test

@@ -1,5 +1,4 @@
 package com.lombard.integration;
-
 import com.lombard.model.Notification;
 import com.lombard.service.OverdueLoanScheduler;
 import jakarta.persistence.EntityManager;
@@ -8,9 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-
 import java.time.LocalDate;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 class OverdueLoanIntegrationTest extends IntegrationTestBase {

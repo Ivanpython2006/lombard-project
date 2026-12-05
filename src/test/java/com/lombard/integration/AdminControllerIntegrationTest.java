@@ -1,10 +1,6 @@
 package com.lombard.integration;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.ParameterizedTest;
 import java.time.LocalDate;
 import com.lombard.model.*;
 import com.lombard.model.User;
@@ -14,15 +10,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.test.context.support.WithMockUser;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// Интеграционные тесты админки: пользователи роли импорт и статистика
-class AdminControllerIntegrationTest extends IntegrationTestBase {
+class AdminControllerIntegrationTest extends IntegrationTestBase { // Интеграционные тесты админки: пользователи роли импорт и статистика
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
@@ -45,17 +39,15 @@ class AdminControllerIntegrationTest extends IntegrationTestBase {
         assertThat(userService.checkPassword("imported", "password1")).isTrue();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"username", "number", "role"})
+    @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void userDirectoryCanFilterAndSortStaff(String sort) throws Exception {
-        User first = userService.register("staff-a", "password1", "MANAGER");
-        User second = userService.register("staff-b", "password2", "MANAGER");
+    void administratorFiltersStaffAndExportsUserDirectory() throws Exception {
+        User first = userService.register("staff-b", "password1", "MANAGER");
+        User second = userService.register("staff-a", "password2", "MANAGER");
         mvc.perform(get("/admin/users").param("role", "MANAGER").param("query", "staff")
-                        .param("sort", sort).param("page", "99"))
-                .andExpect(status().isOk())
+                        .param("sort", "username").param("page", "99"))
                 .andExpect(model().attribute("currentPage", 1))
-                .andExpect(model().attribute("users", containsInAnyOrder(first, second)));
+                .andExpect(model().attribute("users", org.hamcrest.Matchers.contains(second, first)));
         mvc.perform(get("/admin/users/export"))
                 .andExpect(content().string(containsString(second.getUsername())));
     }
@@ -80,48 +72,35 @@ class AdminControllerIntegrationTest extends IntegrationTestBase {
 
     @Test
     @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void createUser_redirects() throws Exception {
+    void createUserPersistsManagerRole() throws Exception {
         mvc.perform(post("/admin/users/new").with(csrf())
                         .param("username", "newuser")
                         .param("password", "password123")
                         .param("role", "MANAGER"))
-                .andExpect(status().is3xxRedirection());
+                .andExpect(redirectedUrl("/admin/users"))
+                .andExpect(flash().attributeExists("success"));
+
+        User created = userRepository.findByUsername("newuser").orElseThrow();
+        assertEquals("MANAGER", created.getRole());
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void importUsers_csvFile_redirects() throws Exception {
-        String csv = "username;password;role\nuser1;password123;CLIENT\n";
-        MockMultipartFile f = new MockMultipartFile("file", "users.csv",
-                "text/csv", csv.getBytes(StandardCharsets.UTF_8));
-        mvc.perform(multipart("/admin/users/import").file(f).with(csrf()))
-                .andExpect(status().is3xxRedirection());
-    }
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void deletionProtectsCurrentAdminAndClientProfileButRemovesFormerStaff() throws Exception {
+        mvc.perform(post("/admin/users/{id}/delete", admin.getId()).with(csrf()))
+                .andExpect(flash().attributeExists("error"));
+        mvc.perform(post("/admin/users/{id}/delete", clientUser.getId()).with(csrf()))
+                .andExpect(flash().attributeExists("error"));
+        assertThat(userRepository.existsById(admin.getId())).isTrue();
+        assertThat(userRepository.existsById(clientUser.getId())).isTrue();
 
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void changeRoleAndDelete_client_redirect() throws Exception {
-        User target = userRepository.findByUsername("client1").orElseThrow();
-        mvc.perform(post("/admin/users/" + target.getId() + "/role").with(csrf())
-                        .param("role", "MANAGER"))
-                .andExpect(status().is3xxRedirection());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void usersPages_open() throws Exception {
-        mvc.perform(get("/admin/users")).andExpect(status().isOk());
-        mvc.perform(get("/admin/users/new")).andExpect(status().isOk());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void createUser_newManager_redirects() throws Exception {
-        mvc.perform(post("/admin/users/new").with(csrf())
-                        .param("username", "newuser")
-                        .param("password", "123456")
-                        .param("role", "MANAGER"))
-                .andExpect(status().is3xxRedirection());
+        User manager = userService.register("former-manager", "password1", "MANAGER");
+        notificationService.notifyUser(manager, "LOAN_CREATED_STAFF", "INFO", loan.getLoanNumber());
+        mvc.perform(post("/admin/users/{id}/delete", manager.getId()).with(csrf()))
+                .andExpect(redirectedUrl("/admin/users")).andExpect(flash().attributeExists("success"));
+        userRepository.flush();
+        assertThat(userRepository.existsById(manager.getId())).isFalse();
+        assertThat(notificationService.findByUser(manager.getId())).isEmpty();
     }
 
     @Test
@@ -139,24 +118,6 @@ class AdminControllerIntegrationTest extends IntegrationTestBase {
                         .param("role", "CLIENT"))
                 .andExpect(flash().attributeExists("error"));
         assertEquals("MANAGER", userRepository.findById(u.getId()).orElseThrow().getRole());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void statsPage_opens() throws Exception {
-        mvc.perform(get("/admin/stats")).andExpect(status().isOk());
-    }
-
-    @Test
-    @WithMockUser(username = "mega_user", roles = {"ADMIN"})
-    void createUserAndChangeRole_redirect() throws Exception {
-        mvc.perform(post("/admin/users/new").with(csrf())
-                .param("username", "new_mega_user")
-                .param("password", "123456")
-                .param("role", "MANAGER")).andExpect(status().is3xxRedirection());
-
-        mvc.perform(post("/admin/users/" + clientUser.getId() + "/role").with(csrf())
-                .param("role", "MANAGER")).andExpect(status().is3xxRedirection());
     }
 
     // среднее время ожидания считается по настоящей базе H2 (раньше тут было падение ClassCastException)

@@ -1,5 +1,4 @@
 package com.lombard.integration;
-
 import com.lombard.model.*;
 import com.lombard.repository.AccountRepository;
 import com.lombard.repository.AccountTransactionRepository;
@@ -9,7 +8,6 @@ import com.lombard.repository.CollateralRepository;
 import com.lombard.repository.LoanHistoryRepository;
 import com.lombard.repository.LoanRepository;
 import com.lombard.repository.NotificationRepository;
-import com.lombard.repository.NumberSequenceRepository;
 import com.lombard.repository.OrderItemRepository;
 import com.lombard.repository.OrderRepository;
 import com.lombard.repository.UserRepository;
@@ -36,9 +34,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 // Общая основа интеграционных тестов
-
-//Поднимается полный контекст Spring с базой H2 (настройки в src/test/resources/application.properties)
-// доступны MockMvc, все репозитории и сервисы. Каждый тест выполняется в транзакции и откатывается поэтому тесты не влияют друг на друга
+// тут поднимается полный контекст Spring с базой H2 (настройки в src/test/resources/application.properties)
+// доступны MockMvc все репозитории и сервисы. Каждый тест выполняется в транзакции и откатывается поэтому тесты не влияют друг на друга
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -98,9 +95,6 @@ abstract class IntegrationTestBase {
     protected NotificationService notificationService;
 
     @Autowired
-    protected NumberSequenceRepository numberSequenceRepository;
-
-    @Autowired
     protected NumberSequenceService numberSequenceService;
 
     @Autowired
@@ -122,25 +116,15 @@ abstract class IntegrationTestBase {
     protected UserService userService;
 
     //стандартный набор данных
+    protected User admin; // Администратор: логин "admin" пароль "pass"
+    protected User clientUser; // Пользователь-клиент: логин "client1" пароль "pass"
+    protected Client client; // Клиент C100 привязанный к {@link #clientUser}
+    protected Account account; // Счет клиента с балансом 100000
+    protected Loan loan; // Заем L100 на 1000 в статусе «В ожидании»
+    protected Collateral collateral; // Залог M100 (оценка 5000) привязанный к {@link #loan}
+    protected Order order; // Оплаченный заказ O100 клиента на 5000
 
-    // Администратор: логин "admin" пароль "pass"
-    protected User admin;
-    // Пользователь-клиент: логин "client1" пароль "pass"
-    protected User clientUser;
-    // Клиент C100 привязанный к {@link #clientUser}
-    protected Client client;
-    // Счет клиента с балансом 100 000
-    protected Account account;
-    // Заем L100 на 1 000 в статусе «В ожидании»
-    protected Loan loan;
-    // Залог M100 (оценка 5 000) привязанный к {@link #loan}
-    protected Collateral collateral;
-    // Оплаченный заказ O100 клиента на 5 000.
-    protected Order order;
-
-    // Очищает таблицы и создаёт стандартный набор данных: администратор клиент со счетом заем с залогом и оплаченный заказ
-
-    protected void createDefaultData() {
+    protected void createDefaultData() { // Очищает таблицы и создает стандартный набор данных: администратор клиент со счетом заем с залогом и оплаченный заказ
         orderItemRepository.deleteAll();
         cartItemRepository.deleteAll();
         notificationRepository.deleteAll();
@@ -151,7 +135,6 @@ abstract class IntegrationTestBase {
         accountRepository.deleteAll();
         clientRepository.deleteAll();
         userRepository.deleteAll();
-        numberSequenceRepository.deleteAll();
 
         admin = new User("admin", passwordEncoder.encode("pass"), "ADMIN");
         admin.setUserNumber("A1");

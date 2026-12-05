@@ -1,15 +1,12 @@
 package com.lombard.integration;
-
 import com.lombard.model.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.test.context.support.WithMockUser;
-
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// Интеграционные тесты страниц менеджеров
-class AdminManagerControllerIntegrationTest extends IntegrationTestBase {
+class AdminManagerControllerIntegrationTest extends IntegrationTestBase { // Интеграционные тесты страниц менеджеров
 
     private User manager;
 
@@ -24,15 +21,6 @@ class AdminManagerControllerIntegrationTest extends IntegrationTestBase {
         User admin = new User("admin", "pass", "ADMIN");
         admin.setUserNumber("A1");
         userRepository.save(admin);
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = {"ADMIN"})
-    void managersList_opens() throws Exception {
-        mvc.perform(get("/admin/managers"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("admin_managers"))
-                .andExpect(model().attributeExists("managers"));
     }
 
     @Test

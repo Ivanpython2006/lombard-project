@@ -1,53 +1,64 @@
 package com.lombard.integration;
-
 import com.lombard.model.Collateral;
 import com.lombard.model.Loan;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.security.test.context.support.WithMockUser;
-
 import static org.hamcrest.Matchers.contains;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class InventorySearchIntegrationTest extends IntegrationTestBase {
 
-    @ParameterizedTest
-    @CsvSource({
-            "/admin/warehouse, number, false",
-            "/admin/warehouse, price, true",
-            "/admin/warehouse, item, true",
-            "/shop/manage, date_asc, true",
-            "/shop/manage, price_asc, true",
-            "/shop/manage, price_desc, false",
-            "/shop/manage, item, true"
-    })
-    @WithMockUser(username = "admin", roles = "ADMIN")
-    void filtersWarehouseInventoryAndOrdersResults(String url, String sort, boolean secondFirst) throws Exception {
+    private Loan second;
+
+    @BeforeEach
+    void setUp() {
         createDefaultData();
         loan.setStatus("На складе");
-        Loan second = stockItem("L101", "M101", "Альбом");
-        stockItem("L102", "M999", "Часы");
-
-        mvc.perform(get(url).param("status", "На складе").param("query", "M10").param("sort", sort))
-                .andExpect(status().isOk())
-                .andExpect(model().attribute("totalItems", 2))
-                .andExpect(model().attribute("loans", secondFirst ? contains(second, loan) : contains(loan, second)));
+        second = stockItem("L101", "M101", "Альбом");
     }
 
-    @ParameterizedTest
-    @CsvSource({"number, false", "name, true", "price, true"})
+    @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void collateralRegisterSortsItemsWithinTheRequestedStatus(String sort, boolean secondFirst) throws Exception {
-        createDefaultData();
-        loan.setStatus("На складе");
-        Collateral second = stockItem("L101", "M101", "Альбом").getCollaterals().get(0);
+    void warehouseFiltersAndSortsMatchingItems() throws Exception {
+        stockItem("L102", "M999", "Часы");
+        checkInventory("/admin/warehouse", "number", loan, second);
+        checkInventory("/admin/warehouse", "price", second, loan);
+        checkInventory("/admin/warehouse", "item", second, loan);
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void shopListsMatchingStockByDatePriceOrName() throws Exception {
+        stockItem("L102", "M999", "Часы");
+        checkInventory("/shop/manage", "date_asc", second, loan);
+        checkInventory("/shop/manage", "price_asc", second, loan);
+        checkInventory("/shop/manage", "price_desc", loan, second);
+        checkInventory("/shop/manage", "item", second, loan);
+    }
+
+    private void checkInventory(String url, String sort, Loan first, Loan last) throws Exception {
+        mvc.perform(get(url).param("status", "На складе").param("query", "M10").param("sort", sort))
+                .andExpect(status().isOk())
+                .andExpect(model().attribute("loans", contains(first, last)));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void collateralRegisterSortsItemsWithinTheRequestedStatus() throws Exception {
+        Collateral item = second.getCollaterals().get(0);
+        checkRegister("number", collateral, item);
+        checkRegister("name", item, collateral);
+        checkRegister("price", item, collateral);
+    }
+
+    private void checkRegister(String sort, Collateral first, Collateral last) throws Exception {
         mvc.perform(get("/collaterals").param("status", "На складе").param("sort", sort))
                 .andExpect(status().isOk())
-                .andExpect(model().attribute("collaterals",
-                        secondFirst ? contains(second, collateral) : contains(collateral, second)));
+                .andExpect(model().attribute("collaterals", contains(first, last)));
     }
 
     private Loan stockItem(String number, String itemNumber, String name) {

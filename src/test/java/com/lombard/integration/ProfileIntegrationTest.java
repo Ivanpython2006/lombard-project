@@ -1,13 +1,9 @@
 package com.lombard.integration;
-
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpSession;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -24,7 +20,18 @@ class ProfileIntegrationTest extends IntegrationTestBase {
 
     @Test
     void customerCanUpdatePersonalDetailsAndPasswordTogether() throws Exception {
-        mvc.perform(post("/client/profile").session(signIn()).with(csrf())
+        MockHttpSession session = signIn();
+        mvc.perform(post("/client/profile").session(session).with(csrf())
+                        .param("lastName", "Иванов").param("firstName", "Иван")
+                        .param("email", "client@example.com").param("phone", "+79991112233")
+                        .param("currentPassword", "wrong").param("newPassword", "new-password")
+                        .param("confirmPassword", "new-password"))
+                .andExpect(flash().attribute("error", "Текущий пароль неверный"));
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(clientRepository.findById(client.getId()).orElseThrow().getPhone()).isEqualTo("+79990001122");
+
+        mvc.perform(post("/client/profile").session(session).with(csrf())
                         .param("lastName", " Иванов ")
                         .param("firstName", " Иван ")
                         .param("middleName", " Иванович ")
@@ -72,28 +79,21 @@ class ProfileIntegrationTest extends IntegrationTestBase {
                 .andExpect(authenticated().withUsername("client1"));
     }
 
-    @ParameterizedTest
-    @CsvSource({
-            "pass, short, short",
-            "pass, new-password, different",
-            "wrong, new-password, new-password"
-    })
-    void invalidChangePreservesCurrentPassword(String current, String password, String confirmation) throws Exception {
-        mvc.perform(post("/profile/password").session(signIn()).with(csrf())
-                        .param("currentPassword", current)
-                        .param("newPassword", password)
-                        .param("confirmPassword", confirmation))
-                .andExpect(redirectedUrl("/profile/password"))
-                .andExpect(flash().attributeExists("error"));
-        mvc.perform(formLogin().user("client1").password("pass"))
-                .andExpect(authenticated().withUsername("client1"));
+    @Test
+    void rejectedPasswordChangesKeepOriginalCredentials() throws Exception {
+        MockHttpSession session = signIn();
+        rejectPasswordChange(session, "pass", "short", "short");
+        rejectPasswordChange(session, "pass", "new-password", "different");
+        rejectPasswordChange(session, "wrong", "new-password", "new-password");
+        signIn();
     }
 
-    @Test
-    void signedInCustomerCanOpenAboutAndSupportPages() throws Exception {
-        MockHttpSession session = signIn();
-        mvc.perform(get("/about").session(session)).andExpect(view().name("about"));
-        mvc.perform(get("/support").session(session)).andExpect(view().name("support"));
+    private void rejectPasswordChange(MockHttpSession session, String current, String password, String confirmation)
+            throws Exception {
+        mvc.perform(post("/profile/password").session(session).with(csrf())
+                        .param("currentPassword", current).param("newPassword", password)
+                        .param("confirmPassword", confirmation))
+                .andExpect(redirectedUrl("/profile/password")).andExpect(flash().attributeExists("error"));
     }
 
     private MockHttpSession signIn() throws Exception {

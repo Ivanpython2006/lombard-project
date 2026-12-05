@@ -3,8 +3,6 @@ package com.lombard.integration;
 import com.lombard.model.*;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.util.ArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,75 +23,24 @@ class CartControllerIntegrationTest extends IntegrationTestBase {
     @Autowired
     private EntityManager entityManager;
 
-    private Client client;
-
-    private Loan onSale;
-
     @BeforeEach
     void setUp() {
-        orderItemRepository.deleteAll();
-        cartItemRepository.deleteAll();
-        accountTransactionRepository.deleteAll();
-        accountRepository.deleteAll();
-        orderRepository.deleteAll();
-        notificationRepository.deleteAll();
-        loanHistoryRepository.deleteAll();
-        collateralRepository.deleteAll();
-        loanRepository.deleteAll();
-        clientRepository.deleteAll();
-        userRepository.deleteAll();
-        numberSequenceRepository.deleteAll();
-
-        User u = new User("client1", "pass", "CLIENT");
-        userRepository.save(u);
-        client = new Client("Клиент", "+79990001122");
-        client.setUser(u);
-        client.setClientNumber("C100");
-        clientRepository.save(client);
-
-        Account acc = new Account(client);
-        acc.setBalance(new BigDecimal("100000"));
-        accountRepository.save(acc);
-
-        onSale = new Loan();
-        onSale.setAmount(new BigDecimal("1000"));
-        onSale.setStatus("На продаже");
-        onSale.setCreatedDate(LocalDate.now());
-        onSale.setDueDate(LocalDate.now().plusMonths(1));
-        onSale.setClient(client);
-        onSale.setLoanNumber("L400");
-        loanRepository.save(onSale);
-
-        Collateral c = new Collateral("Товар", "desc", new BigDecimal("5000"));
-        c.setItemNumber("M400");
-        c.setPhotoUrls(new ArrayList<>());
-        c.setLoan(onSale);
-        collateralRepository.save(c);
-        onSale.getCollaterals().add(c);
-        loanRepository.save(onSale);
+        createDefaultData();
+        orderRepository.delete(order);
+        loan.setStatus("На продаже");
     }
 
     @Test
     @WithMockUser(username = "client1", roles = {"CLIENT"})
-    void cartPage_opens() throws Exception {
-        mvc.perform(get("/client/cart"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("client_cart"));
-    }
-
-    @Test
-    @WithMockUser(username = "client1", roles = {"CLIENT"})
-    void addToCart_itemOnSale_redirects() throws Exception {
-        mvc.perform(post("/client/cart/add/" + onSale.getId()).with(csrf()))
-                .andExpect(status().is3xxRedirection())
+    void customerAddsItemOnceAndRemovesIt() throws Exception {
+        mvc.perform(post("/client/cart/add/{id}", loan.getId()).with(csrf()))
                 .andExpect(flash().attributeExists("success"));
-    }
-
-    @Test
-    @WithMockUser(username = "client1", roles = {"CLIENT"})
-    void removeFromCart_itemDeletedFromDatabase() throws Exception {
-        CartItem ci = new CartItem(client, onSale);
-        cartItemRepository.save(ci);
+        mvc.perform(post("/client/cart/add/{id}", loan.getId()).with(csrf()))
+                .andExpect(flash().attribute("error", "Товар уже в корзине"));
+        mvc.perform(get("/client/cart")).andExpect(status().isOk())
+                .andExpect(model().attribute("canPay", true))
+                .andExpect(model().attribute("total", org.hamcrest.Matchers.comparesEqualTo(new BigDecimal("5000"))));
+        CartItem ci = cartItemRepository.findByClientIdAndLoanId(client.getId(), loan.getId()).orElseThrow();
 
         mvc.perform(post("/client/cart/remove/" + ci.getId()).with(csrf()))
                 .andExpect(status().is3xxRedirection())
@@ -113,23 +60,20 @@ class CartControllerIntegrationTest extends IntegrationTestBase {
 
     // после оплаты появляется заказ а корзина очищается
     @Test
-    @WithMockUser(username = "client1", roles = {"CLIENT"})
-    void checkout_withItem_createsOrderAndClearsCart() throws Exception {
-        cartItemRepository.save(new CartItem(client, onSale));
-
-        mvc.perform(post("/client/cart/checkout").with(csrf())
-                        .param("deliveryType", "PICKUP")
-                        .param("contactPhone", "+79990001122"))
-                .andExpect(status().is3xxRedirection());
-        assertEquals(1, orderRepository.count());
-        assertEquals(0, cartItemRepository.count());
-    }
-
-    @Test
     @WithMockUser(username = "client1", roles = "CLIENT")
     void deliveryOrderCanBeCancelledAndRefunded() throws Exception {
-        mvc.perform(post("/shop/{id}/add-to-cart", onSale.getId()).with(csrf()))
+        mvc.perform(post("/shop/{id}/add-to-cart", loan.getId()).with(csrf()))
                 .andExpect(flash().attributeExists("success"));
+        mvc.perform(post("/client/cart/checkout").with(csrf())
+                        .param("deliveryType", "DELIVERY").param("contactPhone", "ошибка"))
+                .andExpect(redirectedUrl("/client/cart")).andExpect(flash().attributeExists("error"));
+        mvc.perform(post("/client/cart/checkout").with(csrf())
+                        .param("deliveryType", "DELIVERY").param("contactPhone", "+79990001122"))
+                .andExpect(redirectedUrl("/client/cart"))
+                .andExpect(flash().attribute("error", "Заполните адрес доставки: город, улица, дом"));
+        assertEquals(0, orderRepository.count());
+        assertEquals(0, new BigDecimal("100000").compareTo(accountService.findByClientId(client.getId()).getBalance()));
+
         mvc.perform(post("/client/cart/checkout").with(csrf())
                         .param("deliveryType", "DELIVERY")
                         .param("contactPhone", "+79990001122")
@@ -146,7 +90,7 @@ class CartControllerIntegrationTest extends IntegrationTestBase {
         assertEquals("Москва", purchased.getAddressCity());
         assertEquals("Товар", purchased.getItems().get(0).getItemName());
         assertEquals(0, new BigDecimal("5000").compareTo(purchased.getItems().get(0).getItemPrice()));
-        assertEquals("Куплен", loanRepository.findById(onSale.getId()).orElseThrow().getStatus());
+        assertEquals("Куплен", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
         assertEquals(0, new BigDecimal("95000").compareTo(accountService.findByClientId(client.getId()).getBalance()));
         assertEquals(0, cartItemRepository.count());
 
@@ -160,7 +104,7 @@ class CartControllerIntegrationTest extends IntegrationTestBase {
         entityManager.clear();
 
         assertEquals("Отменён", orderRepository.findById(purchased.getId()).orElseThrow().getStatus());
-        assertEquals("На продаже", loanRepository.findById(onSale.getId()).orElseThrow().getStatus());
+        assertEquals("На продаже", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
         assertEquals(0, new BigDecimal("100000").compareTo(accountService.findByClientId(client.getId()).getBalance()));
     }
 
@@ -168,7 +112,7 @@ class CartControllerIntegrationTest extends IntegrationTestBase {
     @WithMockUser(username = "client1", roles = "CLIENT")
     void checkoutWithInsufficientFundsKeepsCartAndInventory() throws Exception {
         accountService.withdraw(client.getId(), new BigDecimal("99000"), "Снятие");
-        cartItemRepository.save(new CartItem(client, onSale));
+        cartItemRepository.save(new CartItem(client, loan));
 
         mvc.perform(post("/client/cart/checkout").with(csrf())
                         .param("deliveryType", "PICKUP")
@@ -181,7 +125,7 @@ class CartControllerIntegrationTest extends IntegrationTestBase {
 
         assertEquals(0, orderRepository.count());
         assertEquals(1, cartItemRepository.count());
-        assertEquals("На продаже", loanRepository.findById(onSale.getId()).orElseThrow().getStatus());
+        assertEquals("На продаже", loanRepository.findById(loan.getId()).orElseThrow().getStatus());
         assertEquals(0, new BigDecimal("1000").compareTo(accountService.findByClientId(client.getId()).getBalance()));
     }
 }

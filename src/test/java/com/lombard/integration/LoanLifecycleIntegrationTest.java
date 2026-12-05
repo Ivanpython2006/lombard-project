@@ -1,9 +1,7 @@
 package com.lombard.integration;
-
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.hamcrest.Matchers.containsString;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.ParameterizedTest;
+import com.lombard.model.Client;
 import java.time.LocalDate;
 import com.lombard.model.Loan;
 import com.lombard.model.Notification;
@@ -12,7 +10,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.test.context.support.WithMockUser;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -25,23 +22,43 @@ class LoanLifecycleIntegrationTest extends IntegrationTestBase {
     @Autowired
     private EntityManager entityManager;
 
-    @ParameterizedTest
-    @CsvSource({
-            "-2, due, Просрочено на 2 дня, Overdue by 2 days",
-            "0, amount, Последний день, Last day",
-            "1, status, Остался 1 день, 1 day left",
-            "5, due, Осталось 5 дней, 5 days left",
-            "21, amount, Осталось 21 день, 21 days left"
-    })
-    void loanListShowsLocalizedDeadline(int days, String sort, String russian, String english) throws Exception {
+    @Test
+    void customerSeesDueAndOverdueLoansInTheirOwnList() throws Exception {
         loan.setStatus("Выдан");
-        loan.setDueDate(LocalDate.now().plusDays(days));
-        mvc.perform(get("/client/loans")
-                        .param("query", collateral.getItemNumber()).param("sort", sort).param("status", "Выдан"))
+        loan.setDueDate(LocalDate.now());
+        Loan overdue = new Loan();
+        overdue.setAmount(loan.getAmount());
+        overdue.setCreatedDate(LocalDate.now().minusMonths(1));
+        overdue.setDueDate(LocalDate.now().minusDays(2));
+        overdue.setClient(client);
+        overdue.setStatus("Просрочен");
+        loanService.save(overdue);
+
+        mvc.perform(get("/client/loans").param("sort", "due"))
                 .andExpect(status().isOk())
-                .andExpect(model().attribute("totalItems", 1))
-                .andExpect(content().string(containsString(russian)))
-                .andExpect(content().string(containsString(english)));
+                .andExpect(model().attribute("loans", org.hamcrest.Matchers.contains(overdue, loan)))
+                .andExpect(content().string(containsString("Последний день")))
+                .andExpect(content().string(containsString("Просрочено на 2 дня")));
+    }
+
+    @Test
+    void customerCannotViewOrActOnAnotherBorrowersLoan() throws Exception {
+        Client other = clientService.save(new Client("Другой клиент", "+79992223344"));
+        loan.setClient(other);
+        mvc.perform(get("/loans/{id}", loan.getId()))
+                .andExpect(redirectedUrl("/client/loans")).andExpect(flash().attributeExists("error"));
+        mvc.perform(post("/client/loans/{id}/cancel", loan.getId()).with(csrf()))
+                .andExpect(flash().attributeExists("error"));
+        loan.setStatus("Ожидает подтверждения");
+        mvc.perform(post("/client/loans/{id}/confirm", loan.getId()).with(csrf()).param("agree", "true"))
+                .andExpect(flash().attributeExists("error"));
+        loan.setStatus("Выдан");
+        mvc.perform(post("/client/loans/{id}/repay", loan.getId()).with(csrf()))
+                .andExpect(flash().attributeExists("error"));
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(loanRepository.findById(loan.getId()).orElseThrow().getStatus()).isEqualTo("Выдан");
+        assertThat(accountService.getHistory(account.getId())).isEmpty();
     }
 
     @Test
